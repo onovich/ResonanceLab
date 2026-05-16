@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>谐振实验室 - 李萨如解谜</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&display=swap');
+
+        body {
+            background-color: #050a05;
+            color: #00ff41;
+            font-family: 'JetBrains+Mono', monospace;
+            overflow: hidden;
+            touch-action: none;
+        }
+
+        .crt-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.1) 50%), 
+                        linear-gradient(90deg, rgba(255, 0, 0, 0.03), rgba(0, 255, 0, 0.01), rgba(0, 0, 255, 0.03));
+            background-size: 100% 3px, 3px 100%;
+            pointer-events: none;
+            z-index: 10;
+        }
+
+        .glow {
+            text-shadow: 0 0 10px #00ff41;
+        }
+
+        .neon-border {
+            border: 1px solid #00ff41;
+            box-shadow: 0 0 15px rgba(0, 255, 65, 0.2);
+        }
+
+        input[type=range] {
+            -webkit-appearance: none;
+            background: transparent;
+        }
+
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%;
+            height: 4px;
+            background: #004411;
+            border-radius: 2px;
+        }
+
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            height: 20px;
+            width: 20px;
+            border-radius: 50%;
+            background: #00ff41;
+            cursor: pointer;
+            margin-top: -8px;
+            box-shadow: 0 0 10px #00ff41;
+        }
+
+        #oscilloscope-grid {
+            background-image: 
+                linear-gradient(rgba(0, 255, 65, 0.1) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(0, 255, 65, 0.1) 1px, transparent 1px);
+            background-size: 40px 40px;
+            background-position: center;
+        }
+
+        .success-flash {
+            animation: flash 0.5s ease-out;
+        }
+
+        @keyframes flash {
+            0% { background-color: rgba(0, 255, 65, 0.4); }
+            100% { background-color: transparent; }
+        }
+    </style>
+</head>
+<body class="flex flex-col items-center justify-center min-h-screen p-4">
+    <div class="crt-overlay"></div>
+
+    <!-- 顶部状态栏 -->
+    <div class="w-full max-w-2xl flex justify-between items-end mb-4 z-20">
+        <div>
+            <h1 class="text-2xl font-bold glow uppercase tracking-widest">Resonance Lab</h1>
+            <p class="text-xs opacity-70">SYSTEM STATUS: <span id="status-text">WAITING_SIGNAL</span></p>
+        </div>
+        <div class="text-right">
+            <p class="text-sm">LEVEL: <span id="level-num">1</span></p>
+            <p class="text-xl font-bold">MATCH: <span id="match-percent">0</span>%</p>
+        </div>
+    </div>
+
+    <!-- 主显示区域 -->
+    <div class="relative w-full max-w-2xl aspect-square neon-border rounded-lg overflow-hidden mb-6 z-20" id="main-display">
+        <div id="oscilloscope-grid" class="absolute inset-0"></div>
+        <canvas id="canvas" class="absolute inset-0 w-full h-full"></canvas>
+        
+        <!-- 过关提示 -->
+        <div id="win-message" class="absolute inset-0 flex flex-col items-center justify-center bg-black/80 hidden">
+            <h2 class="text-4xl font-bold glow mb-4">SIGNAL STABILIZED</h2>
+            <button onclick="nextLevel()" class="px-8 py-3 border-2 border-[#00ff41] hover:bg-[#00ff41] hover:text-black transition-colors font-bold uppercase">
+                Next Channel
+            </button>
+        </div>
+    </div>
+
+    <!-- 控制面板 -->
+    <div class="w-full max-w-2xl grid grid-cols-1 md:grid-cols-3 gap-6 z-20">
+        <div class="flex flex-col gap-2">
+            <div class="flex justify-between text-xs">
+                <label>FREQ_X (A)</label>
+                <span id="val-a">1.0</span>
+            </div>
+            <input type="range" id="input-a" min="1" max="10" step="1" value="1">
+        </div>
+        <div class="flex flex-col gap-2">
+            <div class="flex justify-between text-xs">
+                <label>FREQ_Y (B)</label>
+                <span id="val-b">1.0</span>
+            </div>
+            <input type="range" id="input-b" min="1" max="10" step="1" value="1">
+        </div>
+        <div class="flex flex-col gap-2">
+            <div class="flex justify-between text-xs">
+                <label>PHASE (δ)</label>
+                <span id="val-d">0.0</span>
+            </div>
+            <input type="range" id="input-d" min="0" max="6.28" step="0.01" value="0">
+        </div>
+    </div>
+
+    <p class="mt-8 text-[10px] opacity-40 text-center uppercase tracking-tighter">
+        Caution: High Voltage Oscilloscopic Equipment // Ensure resonance before proceed
+    </p>
+
+    <script>
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        const matchDisplay = document.getElementById('match-percent');
+        const levelDisplay = document.getElementById('level-num');
+        const winMessage = document.getElementById('win-message');
+        const displayContainer = document.getElementById('main-display');
+
+        const inputs = {
+            a: document.getElementById('input-a'),
+            b: document.getElementById('input-b'),
+            d: document.getElementById('input-d')
+        };
+
+        const labels = {
+            a: document.getElementById('val-a'),
+            b: document.getElementById('val-b'),
+            d: document.getElementById('val-d')
+        };
+
+        let level = 1;
+        let target = { a: 2, b: 3, d: 1.57 };
+        let current = { a: 1, b: 1, d: 0 };
+        let animationId;
+        let time = 0;
+
+        function resize() {
+            const size = displayContainer.clientWidth;
+            canvas.width = size;
+            canvas.height = size;
+        }
+
+        window.addEventListener('resize', resize);
+        resize();
+
+        // 核心解谜数据生成
+        function generateLevel(lv) {
+            winMessage.classList.add('hidden');
+            // 随着等级提升，数值可能变成非整数（后续可以根据需要增加复杂度）
+            target.a = Math.floor(Math.random() * 5) + 1;
+            target.b = Math.floor(Math.random() * 5) + 1;
+            target.d = parseFloat((Math.random() * Math.PI).toFixed(2));
+            
+            // 确保不和当前值一样
+            if(target.a === current.a && target.b === current.b) {
+                target.a += 1;
+            }
+
+            levelDisplay.innerText = lv;
+            document.getElementById('status-text').innerText = "TUNING_REQUIRED";
+        }
+
+        function drawCurve(a, b, d, color, width, isDashed = false) {
+            ctx.beginPath();
+            ctx.strokeStyle = color;
+            ctx.lineWidth = width;
+            if (isDashed) ctx.setLineDash([5, 10]);
+            else ctx.setLineDash([]);
+
+            const centerX = canvas.width / 2;
+            const centerY = canvas.height / 2;
+            const radius = canvas.width * 0.35;
+
+            for (let t = 0; t <= Math.PI * 2 + 0.1; t += 0.02) {
+                const x = centerX + radius * Math.sin(a * t + d);
+                const y = centerY + radius * Math.sin(b * t);
+                
+                if (t === 0) ctx.moveTo(x, y);
+                else ctx.lineTo(x, y);
+            }
+            ctx.stroke();
+        }
+
+        function update() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            time += 0.01;
+            
+            // 1. 绘制目标图形 (虚线，弱色)
+            drawCurve(target.a, target.b, target.d, 'rgba(0, 255, 65, 0.15)', 2, true);
+
+            // 2. 绘制玩家当前图形 (实线，亮色)
+            // 稍微增加一点随时间的小波动动画效果，模拟示波器不稳定性
+            const noise = Math.sin(time * 2) * 0.005;
+            drawCurve(current.a, current.b, current.d + noise, '#00ff41', 3);
+
+            // 3. 计算匹配度 (这里使用简单的参数接近度，也可以用点距离，但参数匹配更适合解谜)
+            const diffA = Math.abs(current.a - target.a);
+            const diffB = Math.abs(current.b - target.b);
+            const diffD = Math.min(
+                Math.abs(current.d - target.d), 
+                Math.abs(current.d - (target.d + Math.PI * 2)),
+                Math.abs(current.d - (target.d - Math.PI * 2))
+            );
+
+            // 归一化计算百分比
+            let score = 0;
+            if (current.a === target.a && current.b === target.b) {
+                score = 70 + (1 - Math.min(diffD, 1)) * 30;
+            } else {
+                score = (1 / (diffA + diffB + 1)) * 50;
+            }
+
+            const finalScore = Math.floor(score);
+            matchDisplay.innerText = finalScore;
+
+            if (finalScore >= 98) {
+                onWin();
+            }
+
+            animationId = requestAnimationFrame(update);
+        }
+
+        function onWin() {
+            if (!winMessage.classList.contains('hidden')) return;
+            
+            document.getElementById('status-text').innerText = "SIGNAL_LOCKED";
+            winMessage.classList.remove('hidden');
+            displayContainer.classList.add('success-flash');
+            setTimeout(() => displayContainer.classList.remove('success-flash'), 500);
+        }
+
+        function nextLevel() {
+            level++;
+            generateLevel(level);
+        }
+
+        // 事件监听
+        Object.keys(inputs).forEach(key => {
+            inputs[key].addEventListener('input', (e) => {
+                const val = parseFloat(e.target.value);
+                current[key] = val;
+                labels[key].innerText = val.toFixed(key === 'd' ? 2 : 1);
+            });
+        });
+
+        // 初始化
+        generateLevel(1);
+        update();
+
+    </script>
+</body>
+</html>
